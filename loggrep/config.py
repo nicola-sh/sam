@@ -49,6 +49,16 @@ class OutputSpec:
     encoding: str = "utf-8"
     header: bool = True
     annotate_source: bool = True
+    mode: str = "single"  # single | per_terminal | both
+    dir: str = "~/logs/loggrep_terminals"
+    terminal_path_template: str = "{terminal}.txt"
+
+
+@dataclass(frozen=True)
+class TerminalJobSpec:
+    terminal: str
+    time: TimeSpec
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,12 @@ class AppConfig:
     output: OutputSpec = field(default_factory=OutputSpec)
     scp: ScpSpec = field(default_factory=ScpSpec)
     line_timestamp_patterns: tuple[str, ...] = ()
+    terminals: tuple[TerminalJobSpec, ...] = ()
+    terminals_file: str | None = None
+
+    @property
+    def is_batch(self) -> bool:
+        return bool(self.terminals)
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -80,6 +96,72 @@ def _as_list(value: Any) -> list[Any]:
 
 def _expand(path: str) -> str:
     return os.path.expanduser(os.path.expandvars(path))
+
+
+def _parse_time_block(raw: dict[str, Any], *, context: str) -> TimeSpec:
+    return TimeSpec(
+        last=_str_or_none(raw.get("last")),
+        time_from=_str_or_none(raw.get("from") or raw.get("time_from")),
+        time_to=_str_or_none(raw.get("to") or raw.get("time_to")),
+        timezone=_str_or_none(raw.get("timezone")),
+        disable=bool(raw.get("disable", False)),
+    )
+
+
+def _parse_terminal_jobs(
+    items: list[Any],
+    *,
+    default_time: TimeSpec,
+    context: str,
+) -> tuple[TerminalJobSpec, ...]:
+    jobs: list[TerminalJobSpec] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"{context}[{idx}]: ожидается mapping")
+        terminal = _str_or_none(item.get("terminal") or item.get("id"))
+        if not terminal:
+            raise ValueError(f"{context}[{idx}]: нужен terminal или id")
+        if terminal in seen:
+            raise ValueError(f"{context}[{idx}]: дубликат terminal {terminal!r}")
+        seen.add(terminal)
+
+        has_own_time = any(
+            item.get(k) is not None
+            for k in ("last", "from", "time_from", "to", "time_to", "disable")
+        )
+        time_spec = (
+            _parse_time_block(item, context=f"{context}[{idx}]")
+            if has_own_time
+            else default_time
+        )
+        if not (
+            time_spec.time_from
+            or time_spec.time_to
+            or time_spec.last
+            or time_spec.disable
+        ):
+            raise ValueError(
+                f"{context}[{idx}] terminal={terminal!r}: задайте from/to, last "
+                "или глобальный time в конфиге"
+            )
+
+        label = _str_or_none(item.get("label"))
+        jobs.append(TerminalJobSpec(terminal=terminal, time=time_spec, label=label))
+    return tuple(jobs)
+
+
+def _load_terminals_file(path: Path, *, default_time: TimeSpec) -> tuple[TerminalJobSpec, ...]:
+    if not path.is_file():
+        raise FileNotFoundError(f"terminals_file не найден: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict):
+        items = _as_list(raw.get("terminals"))
+    else:
+        raise ValueError(f"terminals_file: ожидается list или mapping: {path}")
+    return _parse_terminal_jobs(items, default_time=default_time, context=str(path))
 
 
 def load_config(path: Path) -> AppConfig:
@@ -109,13 +191,7 @@ def load_config(path: Path) -> AppConfig:
     t = raw.get("time") or {}
     if not isinstance(t, dict):
         raise ValueError("time: должен быть mapping")
-    time_spec = TimeSpec(
-        last=_str_or_none(t.get("last")),
-        time_from=_str_or_none(t.get("from") or t.get("time_from")),
-        time_to=_str_or_none(t.get("to") or t.get("time_to")),
-        timezone=_str_or_none(t.get("timezone")),
-        disable=bool(t.get("disable", False)),
-    )
+    time_spec = _parse_time_block(t, context="time")
 
     f = raw.get("filters") or {}
     if not isinstance(f, dict):
@@ -158,7 +234,12 @@ def load_config(path: Path) -> AppConfig:
         encoding=str(o.get("encoding") or "utf-8"),
         header=bool(o.get("header", True)),
         annotate_source=bool(o.get("annotate_source", True)),
+        mode=str(o.get("mode") or "single").strip().lower(),
+        dir=_expand(str(o.get("dir") or "~/logs/loggrep_terminals")),
+        terminal_path_template=str(o.get("terminal_path_template") or "{terminal}.txt"),
     )
+    if output.mode not in ("single", "per_terminal", "both"):
+        raise ValueError("output.mode: ожидается single|per_terminal|both")
 
     s = raw.get("scp") or {}
     if not isinstance(s, dict):
@@ -176,6 +257,46 @@ def load_config(path: Path) -> AppConfig:
         if str(x).strip()
     )
 
+    terminals_file = _str_or_none(raw.get("terminals_file"))
+    terminals_file_path = None
+    if terminals_file:
+        tf = Path(_expand(terminals_file))
+        if not tf.is_absolute():
+            tf = (path.parent / tf).resolve()
+        terminals_file_path = str(tf)
+
+    inline_terminals = _parse_terminal_jobs(
+        [x for x in _as_list(raw.get("terminals")) if x is not None],
+        default_time=time_spec,
+        context="terminals",
+    ) if raw.get("terminals") else ()
+
+    file_terminals: tuple[TerminalJobSpec, ...] = ()
+    if terminals_file_path:
+        file_terminals = _load_terminals_file(
+            Path(terminals_file_path),
+            default_time=time_spec,
+        )
+
+    terminals = inline_terminals + file_terminals
+    if len(terminals) > 50:
+        raise ValueError(
+            f"Слишком много терминалов ({len(terminals)}); максимум 50 за один запуск"
+        )
+    seen_all: set[str] = set()
+    for job in terminals:
+        if job.terminal in seen_all:
+            raise ValueError(f"Дубликат terminal {job.terminal!r}")
+        seen_all.add(job.terminal)
+
+    if terminals and filters.terminal:
+        raise ValueError(
+            "Задайте либо filters.terminal (один терминал), либо terminals[] / terminals_file"
+        )
+
+    if terminals and str(o.get("mode") or "").strip() == "":
+        output = replace(output, mode="per_terminal")
+
     return AppConfig(
         sources=tuple(sources),
         time=time_spec,
@@ -184,6 +305,8 @@ def load_config(path: Path) -> AppConfig:
         output=output,
         scp=scp,
         line_timestamp_patterns=patterns,
+        terminals=terminals,
+        terminals_file=terminals_file_path,
     )
 
 

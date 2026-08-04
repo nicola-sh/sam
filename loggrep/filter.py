@@ -2,14 +2,30 @@ from __future__ import annotations
 
 import gzip
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator, TextIO
 
 from loggrep.config import FilterSpec
 from loggrep.dates import compile_extra_line_patterns, parse_line_timestamp
+from loggrep.terminals import TerminalJob
 from loggrep.time_spec import TimeWindow
+
+
+@dataclass
+class TerminalScanResult:
+    lines: list[str] = field(default_factory=list)
+    lines_read: int = 0
+    lines_kept: int = 0
+    files_with_hits: int = 0
+
+
+@dataclass
+class MultiTerminalScanResult:
+    by_terminal: dict[str, TerminalScanResult]
+    files_scanned: int = 0
+    lines_read: int = 0
 
 
 @dataclass
@@ -137,3 +153,62 @@ def scan_file(
     if stats.lines_kept:
         stats.files_with_hits = 1
     return kept, stats
+
+
+def scan_file_multi_terminal(
+    path: Path,
+    jobs: tuple[TerminalJob, ...],
+    windows: dict[str, TimeWindow],
+    base_filters: FilterSpec,
+    *,
+    encoding: str = "utf-8",
+    extra_ts_patterns: tuple[str, ...] = (),
+) -> MultiTerminalScanResult:
+    """Один проход по файлу — разложить строки по терминалам с разными окнами."""
+    extra = compile_extra_line_patterns(extra_ts_patterns)
+    by_terminal: dict[str, TerminalScanResult] = {
+        j.terminal: TerminalScanResult() for j in jobs
+    }
+    sticky: datetime | None = None
+    lines_read = 0
+    file_hits: set[str] = set()
+
+    with _open_text(path, encoding) as fh:
+        for line in fh:
+            lines_read += 1
+            ts = parse_line_timestamp(line, extra=extra)
+            if ts is not None:
+                sticky = ts
+            normalized = line if line.endswith("\n") else line + "\n"
+
+            for job in jobs:
+                filters = FilterSpec(
+                    terminal=job.terminal,
+                    terminal_mode=base_filters.terminal_mode,
+                    terminal_field_separators=base_filters.terminal_field_separators,
+                    trace_ids=base_filters.trace_ids,
+                    keep_untimed_with_text_match=base_filters.keep_untimed_with_text_match,
+                )
+                has_time = not job.time.disable
+                if line_passes(
+                    line,
+                    window=windows[job.terminal],
+                    sticky_ts=sticky,
+                    filters=filters,
+                    has_time_filter=has_time,
+                ):
+                    bucket = by_terminal[job.terminal]
+                    bucket.lines_kept += 1
+                    bucket.lines.append(normalized)
+                    file_hits.add(job.terminal)
+
+    for term in file_hits:
+        by_terminal[term].files_with_hits = 1
+    for bucket in by_terminal.values():
+        bucket.lines_read = lines_read
+
+    return MultiTerminalScanResult(
+        by_terminal=by_terminal,
+        files_scanned=1,
+        lines_read=lines_read,
+    )

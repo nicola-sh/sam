@@ -11,6 +11,7 @@
 | Все строки за последний час | `time.last: 1h` |
 | Конкретный trace | `filters.trace_id` |
 | Терминал (ATM / TID) | `filters.terminal` |
+| Много терминалов, у каждого свой период | `terminals[]` или `terminals_file` (до 50) |
 | Комбинация | любое AND-сочетание полей |
 
 Лог-файлов может быть много; даты в **именах** и **внутри** строк бывают в разных форматах — скрипт сначала сужает список файлов по имени, потом стримит содержимое.
@@ -36,6 +37,30 @@ python -m loggrep -c loggrep/config.yaml --discover-only
 python -m loggrep -c loggrep/config.yaml --last 2h --trace abc123 --terminal 41123456
 python -m loggrep -c loggrep/config.yaml --from "2026-08-04 10:00" --to "2026-08-04 11:00"
 ```
+
+### Много терминалов (до 50), у каждого своё окно
+
+```yaml
+# loggrep/config.yaml
+terminals_file: loggrep/terminals.yaml   # или terminals: [...] прямо здесь
+
+output:
+  mode: per_terminal                     # {terminal}.txt в output.dir
+  dir: ~/logs/loggrep_terminals
+```
+
+```yaml
+# loggrep/terminals.yaml
+terminals:
+  - terminal: "41111111"
+    from: "2026-06-01"
+    to: "2026-06-30"
+  - terminal: "42222222"
+    from: "2026-07-01"
+    to: "2026-07-31"
+```
+
+Файлы на диске сканируются **один раз** (union всех окон), строки раскладываются по терминалам с учётом индивидуального `from`/`to`.
 
 ## Как это устроено
 

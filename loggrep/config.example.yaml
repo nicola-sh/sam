@@ -3,8 +3,8 @@
 # Типовые сценарии:
 #   1) последний час:     time.last: 1h
 #   2) по trace id:       filters.trace_id: "..."
-#   3) по терминалу:      filters.terminal: "41123456"
-#   4) комбинация AND:    задайте несколько полей сразу
+#   3) один терминал:     filters.terminal: "41123456"
+#   4) много терминалов:  terminals[] или terminals_file (до 50, у каждого своё from/to)
 
 sources:
   # Текущие логи
@@ -39,6 +39,25 @@ filters:
   # Строки без timestamp до первой даты: пускать, если есть text-фильтр
   keep_untimed_with_text_match: true
 
+# --- Пакетный режим: до 50 терминалов, у каждого своё окно ---
+# Несовместимо с filters.terminal — используйте один из вариантов.
+#
+# terminals:
+#   - terminal: "41111111"
+#     from: "2026-06-01"
+#     to: "2026-06-30"
+#   - terminal: "42222222"
+#     from: "2026-07-01"
+#     to: "2026-07-31"
+#
+# Или вынесите список в отдельный файл (удобно для 50 штук):
+# terminals_file: terminals.example.yaml
+#
+# output.mode для batch (по умолчанию per_terminal):
+#   per_terminal — файл на терминал в output.dir
+#   single       — один файл с секциями
+#   both         — оба варианта
+
 discovery:
   # Файлы без даты в имени (app.log) — не отбрасывать
   include_undated: true
@@ -51,6 +70,9 @@ output:
   encoding: utf-8
   header: true
   annotate_source: true
+  mode: single          # batch: per_terminal | single | both
+  dir: "~/logs/loggrep_terminals"
+  terminal_path_template: "{terminal}.txt"
 
 scp:
   enabled: false
