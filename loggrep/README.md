@@ -1,0 +1,136 @@
+# loggrep — выборочный grep логов + SCP
+
+Отдельный CLI (не часть SAM): отбор строк по **времени**, **терминалу** (начало строки) и/или **trace id**, затем опциональная отправка результата на другой сервер по SCP.
+
+## Зачем
+
+Типичные сценарии:
+
+| Задача | Что задать в конфиге |
+|--------|----------------------|
+| Все строки за последний час | `time.last: 1h` |
+| Конкретный trace | `filters.trace_id` |
+| Терминал (ATM / TID) | `filters.terminal` |
+| Комбинация | любое AND-сочетание полей |
+
+Лог-файлов может быть много; даты в **именах** и **внутри** строк бывают в разных форматах — скрипт сначала сужает список файлов по имени, потом стримит содержимое.
+
+## Быстрый старт
+
+```bash
+cp loggrep/config.example.yaml loggrep/config.yaml
+# отредактировать пути, окно времени, фильтры, scp
+
+python -m loggrep -c loggrep/config.yaml
+```
+
+Только dry-run (какие файлы попадут в скан, без фильтрации):
+
+```bash
+python -m loggrep -c loggrep/config.yaml --discover-only
+```
+
+Переопределения с CLI (поверх YAML):
+
+```bash
+python -m loggrep -c loggrep/config.yaml --last 2h --trace abc123 --terminal 41123456
+python -m loggrep -c loggrep/config.yaml --from "2026-08-04 10:00" --to "2026-08-04 11:00"
+```
+
+## Как это устроено
+
+```
+1. Разобрать окно времени (absolute / last Nh|Nm|Nd)
+2. Найти файлы по glob'ам; из имени вытащить дату/час
+3. Отбросить файлы, которые точно вне окна
+4. Стримить .log / .gz: timestamp + sticky-ts + фильтры
+5. Записать результат локально
+6. (опционально) scp на remote
+```
+
+### Даты в имени файла
+
+Поддерживаются типовые шаблоны (и свои через `discovery.filename_date_patterns`):
+
+- `service.2026-08-04.log` / `service.2026-08-04_01.gz`
+- `service.20260804.log`
+- `service.2026-08-04-14.*.gz` (почасовой архив)
+- `.../2026/08/04/...`
+
+Файлы без распознанной даты в имени **не отбрасываются** (могут быть «текущим» `app.log`).
+
+### Даты внутри строк
+
+Несколько форматов подряд (первый матч побеждает):
+
+- `2026-08-04 10:15:30` / `2026-08-04T10:15:30`
+- `04.08.2026 10:15:30`
+- `2026.08.04 10:15:30`
+- `04/08/2026 10:15:30`
+- ISO с миллисекундами / запятой
+
+Строки без метки времени наследуют **последний** распознанный timestamp в файле (continuation / stack / multi-line). Если timestamp ещё не встречался — строка попадает в выборку только при текстовом фильтре (trace/terminal), иначе при time-only режиме пропускается.
+
+### Терминал
+
+По умолчанию: строка **начинается** с значения (после опциональных пробелов).  
+Режим `filters.terminal_mode: field` — первое поле до пробела/таба/`;`/`,`/`|`.
+
+### Trace id
+
+Подстрока в любой позиции строки (`filters.trace_id`).  
+Несколько значений — OR (`filters.trace_ids`).
+
+### Логика фильтров
+
+Все заданные условия объединяются через **AND**:
+
+- время задано → строка должна попадать в окно (по sticky-ts)
+- terminal задан → prefix/field match
+- trace задан → substring match
+
+## Конфиг
+
+См. [`config.example.yaml`](config.example.yaml). Минимальный пример:
+
+```yaml
+sources:
+  - glob: "/srv_mproc/mproc/services/*/log/*.log"
+  - glob: "/srv_mproc/mproc/services/*/log_arch/*.gz"
+
+time:
+  last: 1h          # или from/to
+
+filters:
+  # terminal: "41123456"
+  # trace_id: "7a1b2c3d"
+
+output:
+  path: "~/logs/loggrep_out.txt"
+
+scp:
+  enabled: false
+  # host: user@other-host
+  # remote_dir: /home/user/incoming
+```
+
+## SCP
+
+Если `scp.enabled: true`, после записи результата:
+
+```bash
+scp <output> <host>:<remote_dir>/
+```
+
+Нужен уже настроенный SSH (ключ/agent). Параметры: `scp.host`, `scp.remote_dir`, опционально `scp.extra_args`.
+
+## Тесты
+
+```bash
+python -m pytest tests/test_loggrep_*.py -q
+```
+
+## Границы
+
+- Это **не** замена SAM (нет vault/UI/кластеров) и **не** `rrn_trace_id.sh` (нет фаз RRN→пары trace).
+- Для «весь сегмент от trace до следующей даты» используйте `scripts/rrn_trace_id.sh` или расширьте `filters.segment: until_next_date` (если понадобится — отдельная задача).

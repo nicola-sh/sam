@@ -1,0 +1,64 @@
+# Скопируйте в loggrep/config.yaml и поправьте пути под свой сервер.
+#
+# Типовые сценарии:
+#   1) последний час:     time.last: 1h
+#   2) по trace id:       filters.trace_id: "..."
+#   3) по терминалу:      filters.terminal: "41123456"
+#   4) комбинация AND:    задайте несколько полей сразу
+
+sources:
+  # Текущие логи
+  - glob: "/srv_mproc/mproc/services/*/log/*.log"
+  # Архивы (в т.ч. .gz)
+  - glob: "/srv_mproc/mproc/services/*/log_arch/*"
+  # При необходимости — явные маски:
+  # - glob: "/var/log/app/app.2026-*.log"
+
+time:
+  # Относительное окно от «сейчас» (удобно для «последний час»):
+  last: 1h
+  # Либо абсолютное (last при этом закомментируйте):
+  # from: "2026-08-04 10:00"
+  # to:   "2026-08-04 11:00"
+  # Только text-фильтры (trace/terminal), без отсечения по времени:
+  # disable: true
+
+filters:
+  # terminal — условно начало строки (после пробелов).
+  # mode: prefix (startswith) | field (первое поле до разделителя)
+  # terminal: "41123456"
+  # terminal_mode: prefix
+  # terminal_field_separators: " \t;,|"
+
+  # trace — подстрока в любой позиции; несколько через trace_ids (OR)
+  # trace_id: "7a1b2c3d4e5f"
+  # trace_ids:
+  #   - "aaa"
+  #   - "bbb"
+
+  # Строки без timestamp до первой даты: пускать, если есть text-фильтр
+  keep_untimed_with_text_match: true
+
+discovery:
+  # Файлы без даты в имени (app.log) — не отбрасывать
+  include_undated: true
+  # Доп. regex для даты в имени: named groups y,m,d[,h]
+  # или "REGEX|ymd" / "REGEX|ymdH" / "REGEX|dmy"
+  filename_date_patterns: []
+
+output:
+  path: "~/logs/loggrep_out.txt"
+  encoding: utf-8
+  header: true
+  annotate_source: true
+
+scp:
+  enabled: false
+  # host: "user@other-server"
+  # remote_dir: "/home/user/incoming/logs"
+  # extra_args: ["-P", "22"]
+
+# Опционально свои форматы timestamp в строке:
+# REGEX|DATE_FMT|TIME_FMT  (группы 1=дата, 2=время)
+# line_timestamp_patterns:
+#   - "(\\d{8}) (\\d{6})|%Y%m%d|%H%M%S"
