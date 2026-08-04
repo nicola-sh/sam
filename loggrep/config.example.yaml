@@ -1,5 +1,9 @@
 # Скопируйте в loggrep/config.yaml и поправьте пути под свой сервер.
 #
+# Режимы:
+#   local  — sources[] + grep по файлам на этой машине (этот файл)
+#   remote — infrastructure.yaml + --service/--date (см. config.remote.example.yaml)
+#
 # Типовые сценарии:
 #   1) последний час:     time.last: 1h
 #   2) по trace id:       filters.trace_id: "..."

@@ -70,6 +70,14 @@ class ScpSpec:
 
 
 @dataclass(frozen=True)
+class RemoteSpec:
+    download_dir: str = "~/logs/loggrep_downloads"
+    command_timeout_sec: float = 3600.0
+    ssh_timeout_sec: float = 30.0
+    parallel_hosts: int = 4
+
+
+@dataclass(frozen=True)
 class AppConfig:
     sources: tuple[SourceSpec, ...]
     time: TimeSpec
@@ -77,13 +85,19 @@ class AppConfig:
     discovery: DiscoverySpec = field(default_factory=DiscoverySpec)
     output: OutputSpec = field(default_factory=OutputSpec)
     scp: ScpSpec = field(default_factory=ScpSpec)
+    remote: RemoteSpec = field(default_factory=RemoteSpec)
     line_timestamp_patterns: tuple[str, ...] = ()
     terminals: tuple[TerminalJobSpec, ...] = ()
     terminals_file: str | None = None
+    infrastructure_file: str | None = None
 
     @property
     def is_batch(self) -> bool:
         return bool(self.terminals)
+
+    @property
+    def is_remote_capable(self) -> bool:
+        return bool(self.infrastructure_file)
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -185,8 +199,10 @@ def load_config(path: Path) -> AppConfig:
             )
         else:
             raise ValueError(f"Некорректный sources[]: {item!r}")
-    if not sources:
-        raise ValueError("В конфиге нужен хотя бы один sources[].glob")
+    if not sources and not raw.get("infrastructure") and not raw.get("infrastructure_file"):
+        raise ValueError(
+            "Нужен sources[].glob (локальный режим) или infrastructure / infrastructure_file (remote)"
+        )
 
     t = raw.get("time") or {}
     if not isinstance(t, dict):
@@ -251,6 +267,24 @@ def load_config(path: Path) -> AppConfig:
         extra_args=tuple(str(x) for x in _as_list(s.get("extra_args"))),
     )
 
+    r = raw.get("remote") or {}
+    if not isinstance(r, dict):
+        raise ValueError("remote: должен быть mapping")
+    remote = RemoteSpec(
+        download_dir=_expand(str(r.get("download_dir") or "~/logs/loggrep_downloads")),
+        command_timeout_sec=float(r.get("command_timeout_sec", 3600)),
+        ssh_timeout_sec=float(r.get("ssh_timeout_sec", 30)),
+        parallel_hosts=int(r.get("parallel_hosts", 4)),
+    )
+
+    infra_spec = _str_or_none(raw.get("infrastructure") or raw.get("infrastructure_file"))
+    infrastructure_file = None
+    if infra_spec:
+        ip = Path(_expand(infra_spec))
+        if not ip.is_absolute():
+            ip = (path.parent / ip).resolve()
+        infrastructure_file = str(ip)
+
     patterns = tuple(
         str(x)
         for x in _as_list(raw.get("line_timestamp_patterns"))
@@ -304,9 +338,11 @@ def load_config(path: Path) -> AppConfig:
         discovery=discovery,
         output=output,
         scp=scp,
+        remote=remote,
         line_timestamp_patterns=patterns,
         terminals=terminals,
         terminals_file=terminals_file_path,
+        infrastructure_file=infrastructure_file,
     )
 
 
@@ -336,7 +372,22 @@ def overlay_cli(cfg: AppConfig, args: Any) -> AppConfig:
     if getattr(args, "output", None):
         output = replace(output, path=str(Path(args.output).expanduser()))
 
-    return replace(cfg, time=time, filters=filters, output=output)
+    remote = cfg.remote
+    if getattr(args, "download_dir", None):
+        remote = replace(remote, download_dir=str(Path(args.download_dir).expanduser()))
+
+    infra = cfg.infrastructure_file
+    if getattr(args, "infra", None):
+        infra = str(Path(args.infra).expanduser())
+
+    return replace(
+        cfg,
+        time=time,
+        filters=filters,
+        output=output,
+        remote=remote,
+        infrastructure_file=infra,
+    )
 
 
 def _str_or_none(value: Any) -> str | None:

@@ -1,0 +1,32 @@
+# loggrep — remote-first конфиг (скачивание с серверов по микросервису)
+#
+# cp loggrep/config.remote.example.yaml loggrep/config.yaml
+# cp loggrep/infrastructure.example.yaml loggrep/infrastructure.yaml
+
+infrastructure: loggrep/infrastructure.yaml
+
+remote:
+  download_dir: ~/logs/loggrep_downloads
+  command_timeout_sec: 3600
+  ssh_timeout_sec: 30
+  parallel_hosts: 4
+
+# Локальные sources не нужны для --service/--date
+# sources: []
+
+time:
+  # для remote обычно задаётся --date; from/to — уточнение внутри дня
+  # from: "10:00"
+  # to:   "11:00"
+
+filters:
+  # terminal_mode: prefix
+  keep_untimed_with_text_match: true
+
+output:
+  encoding: utf-8
+
+scp:
+  enabled: false
+  # host: "analyst@workstation"
+  # remote_dir: "/home/analyst/incoming/logs"

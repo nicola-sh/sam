@@ -12,6 +12,8 @@
 | Конкретный trace | `filters.trace_id` |
 | Терминал (ATM / TID) | `filters.terminal` |
 | Много терминалов, у каждого свой период | `terminals[]` или `terminals_file` (до 50) |
+| **Remote: микросервис + день с серверов** | `--service NAME --date YYYY-MM-DD` |
+| Полный лог за день (все узлы) | `--service ... --date ... --full` |
 | Комбинация | любое AND-сочетание полей |
 
 Лог-файлов может быть много; даты в **именах** и **внутри** строк бывают в разных форматах — скрипт сначала сужает список файлов по имени, потом стримит содержимое.
@@ -61,6 +63,37 @@ terminals:
 ```
 
 Файлы на диске сканируются **один раз** (union всех окон), строки раскладываются по терминалам с учётом индивидуального `from`/`to`.
+
+### Remote: микросервис + день (несколько серверов)
+
+Вы как посредник: указываете **микросервис** и **день** — loggrep качает логи со всех узлов кластера (или одного сервера), при необходимости grep'ит и отправляет по SCP.
+
+```bash
+cp loggrep/config.remote.example.yaml loggrep/config.yaml
+cp loggrep/infrastructure.example.yaml loggrep/infrastructure.yaml
+# заполнить host/username/key и пути microservices
+
+python -m loggrep --list-services
+python -m loggrep --list-hosts switch-service
+
+# полный лог за день со всех узлов
+python -m loggrep --service switch-service --date 2026-08-04 --full
+
+# grep по trace + уточнение по терминалу (local post-filter)
+python -m loggrep --service switch-service --date 2026-08-04 --trace abc123 --terminal 41111111
+
+# только часть узлов
+python -m loggrep --service switch-service --date 2026-08-04 --hosts fo-01,fo-02 --full
+```
+
+Результат на диске:
+
+```
+~/logs/loggrep_downloads/switch-service/2026-08-04/fo-01/main_full.txt
+~/logs/loggrep_downloads/switch-service/2026-08-04/fo-02/main_full.txt
+```
+
+В `infrastructure.yaml` для каждого микросервиса — `service_dir`, `outputs`, `target_type` (cluster/server) и пути к архивам (как в SAM).
 
 ## Как это устроено
 
