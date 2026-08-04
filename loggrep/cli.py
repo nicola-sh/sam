@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "Ошибка: time.disable=true без filters.terminal/trace_id — "
             "получится выгрузка всех строк. Задайте фильтр или окно времени.",
-            file=__import__("sys").stderr,
+            file=sys.stderr,
         )
         return 2
     window = resolve_time_window(cfg.time)
