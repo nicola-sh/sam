@@ -37,6 +37,9 @@ python -m pytest tests/ -q
 
 ## Код
 
-Только пакет **`sam/`** (включая подмодуль `sam.regcon` для вкладки обезличивания).
+Пакет **`sam/`** (включая подмодуль `sam.regcon` для вкладки обезличивания).
+
+Отдельный CLI **`loggrep/`** — отбор строк логов по времени / терминалу / trace id + SCP
+(не часть SAM UI). См. [`loggrep/README.md`](loggrep/README.md).
 
 Офлайн-библиотеки: [`docs/AVAILABLE_LIBRARIES.md`](docs/AVAILABLE_LIBRARIES.md).

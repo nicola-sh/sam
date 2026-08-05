@@ -1,0 +1,23 @@
+# Пример списка терминалов (до 50) — подключите через terminals_file в config.yaml
+#
+#   terminals_file: terminals.example.yaml
+#
+# У каждого терминала своё окно from/to (дни, месяцы могут отличаться).
+# Глобальный time в config.yaml — fallback, если у записи нет from/to.
+
+terminals:
+  - terminal: "41111111"
+    label: "ATM центр, июнь"
+    from: "2026-06-01"
+    to: "2026-06-30"
+
+  - terminal: "42222222"
+    label: "ATM север, июль"
+    from: "2026-07-01"
+    to: "2026-07-31"
+
+  - terminal: "43333333"
+    from: "2026-06-15 08:00"
+    to: "2026-06-15 20:00"
+
+  # ... ещё до 50 записей
